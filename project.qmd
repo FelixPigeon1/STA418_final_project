@@ -1,19 +1,4 @@
 ---
-<<<<<<< HEAD
-title: "project"
-author: "Delaney Kelley, add your names"
-format: 
-  html:
-    theme: minty
-    self-contained: true
-    embed-resources: true
-editor: visual
-error: true
-warning: false
-date: today
-date-format: medium
----
-=======
 title: "Election Analysis"
 format: 
   html: 
@@ -21,7 +6,7 @@ format:
     theme:
       light: flatly
       dark: darkly
-authors: "Felix Miner"
+authors: "Felix Miner, Delaney Kelley, Levi Gatza, Derek Akers"
 ---
 
 
