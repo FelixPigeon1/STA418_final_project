@@ -1,4 +1,5 @@
 ---
+<<<<<<< HEAD
 title: "project"
 author: "Delaney Kelley, add your names"
 format: 
@@ -12,3 +13,217 @@ warning: false
 date: today
 date-format: medium
 ---
+=======
+title: "Election Analysis"
+format: 
+  html: 
+    code-fold: true
+    theme:
+      light: flatly
+      dark: darkly
+authors: "Felix Miner"
+---
+
+
+```{r}
+#| message: false
+library(tidyverse)
+library(janitor)
+library(tigris)
+library(sf)
+library(flextable)
+library(ggthemes)
+library(skimr)
+library(ggiraph)
+library(patchwork)
+library(scales)
+library(lwgeom)
+library(gganimate)
+options(tigris_use_cache = TRUE)
+```
+
+
+```{r}
+#| message: false
+census <- read_csv("datasets/census_data_county_2009-2024.csv")
+election <- read_csv("datasets/countypres_2000-2024.csv")
+counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2024) |>
+  st_transform(4326) |>
+  filter(as.integer(STATEFP) <= 56)
+```
+
+# Data Introduction
+
+In this report, we are using election data from the MIT election labs as well as US Census data. 
+
+# Data Prep
+
+The MIT election data set uses rows certain rows to contain total counts for votes. As such, they are missing party values. 
+
+```{r}
+skim(election)
+```
+
+The data set has inconsistent snake case column names
+
+```{r}
+#| label: Renaming columns
+election <- election |>
+  rename(candidate_votes = candidatevotes,
+         total_votes = totalvotes,
+         fips = county_fips) 
+```
+
+# 2024 Election
+
+```{r}
+#| label: Vote sum by party
+election_2024_sums <- election |>
+  filter(year == 2024) |>
+  group_by(state) |>
+  summarise(democrat_votes = sum(candidate_votes[party == "DEMOCRAT"], na.rm = TRUE),
+            republican_votes = sum(candidate_votes[party == "REPUBLICAN"], na.rm = TRUE),
+            other_votes = sum(candidate_votes[party == "LIBERTARIAN" | party == "GREEN" | party == "OTHER"], na.rm = TRUE),
+            total_votes = sum(candidate_votes), na.rm = TRUE)
+
+```
+The table below shows the number of votes in 2024 for each party.
+```{r}
+#| label: display 2024 vote sums
+election_2024_sums |>
+  select(-na.rm) |>
+  flextable()
+```
+
+Here is a bar chart showing the number of votes by party for the 2024 election.
+
+```{r}
+#| label: Vote Count Bar Graph
+#| warning: false
+
+party_cols <- c(
+  democrat_votes    = "#2166ac",
+  republican_votes  = "#b2182b"
+)
+
+party_labels <- c(
+  democrat_votes    = "Democrat",
+  republican_votes  = "Republican"
+)
+
+election_2024_sums |>
+  pivot_longer(
+    cols = c(democrat_votes, republican_votes),
+    names_to = "party",
+    values_to = "votes"
+  ) |>
+  mutate(
+    state = reorder(state, total_votes),
+    party = factor(party, levels = names(party_cols))
+  ) |>
+  ggplot(aes(x = votes, y = state, fill = party)) +
+  geom_col(position = position_dodge2(reverse = TRUE, padding = 0.5), width = 1) +
+  scale_fill_manual(values = party_cols, labels = party_labels, name = "Party") +
+  scale_y_discrete(position = "left") +
+  scale_x_continuous(expand = expansion(mult = c(0,0.1)),
+                     labels = scales::label_comma()) +
+  labs(
+    title = "Total vote count by state for the 2024 election",
+    y = NULL,
+    x = "Total Votes"
+  ) +
+  theme_few() +
+  theme(axis.text.y = element_text(size = 6),
+        legend.position = "bottom")
+```
+
+# Poverty proportion in 2024
+
+```{r}
+#| label: creating map geometry objects for states and counties
+lower48_dc_ak_hi <- function(x) filter(x, as.integer(STATEFP) <= 56)
+
+#Moving Alaska and Hawaii underneath the rest of the states with shift geometry
+#Getting the county boundaries
+counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2023) |>
+  lower48_dc_ak_hi() |>
+  shift_geometry()
+
+#Getting the state boundaries
+states_sf <- states(cb = TRUE, resolution = "20m", year = 2023) |>
+  lower48_dc_ak_hi() |>
+  shift_geometry()
+```
+
+```{r}
+#| label: Preparing poverty data
+poverty_prop_2024 <- census |>
+  filter(year == 2024, !is.na(geoid))
+
+#Perform a left join with the county boundary data and our census data.
+#We use the FIPS codes as our primary key for all three data sets. (census, votes, and geographic data)
+poverty_2024_map_data <- counties_sf |>
+  left_join(poverty_prop_2024, by = c("GEOID" = "geoid"))
+```
+
+```{r}
+#| label: Making the 2024 poverty map tooltip
+poverty_2024_map_data <- poverty_2024_map_data |>
+  mutate(
+  tooltip = sprintf(
+      "<b>%s</b><br/>Poverty rate: %.1f%%",
+      htmltools::htmlEscape(str_to_title(county_state)), prop_poverty * 100))
+```
+
+```{r}
+#| label: Making the poverty map
+poverty_map <- ggplot() +
+  # Make the counties highlight when hovered to plot
+  geom_sf_interactive(
+    data = poverty_2024_map_data,
+    aes(fill = prop_poverty, tooltip = tooltip, data_id = GEOID),
+    color = "white", linewidth = 0.05
+  ) +
+  # Add state borders to plot
+ geom_sf(data = states_sf, fill = NA, color = "grey30", linewidth = 0.2) +
+  # Add gradient to counties, blue for low margin, red for high margin.
+  # Add guide that shows the gradient range.
+  scale_fill_gradient2(
+    low = "white", high = "#ff7b00",
+    oob = squish, na.value = "grey85", midpoint = 0.1,
+    breaks = seq(0, 0.5, by = 0.1), 
+    guide = guide_colorbar(title = NULL, barwidth = 14, barheight = 0.5)
+  ) +
+  labs(
+    title = paste("2024 Poverty rate by counnty"),
+    subtitle = "Percentage of population at or under the poverty line (hover over a county)",
+    caption = "Source: US Census"
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold", size = 16, hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5, color = "grey30"),
+    plot.caption = element_text(color = "grey40", size = 8)
+  )
+```
+
+```{r}
+#| label: Rendering the poverty map
+girafe(
+  ggobj = poverty_map,
+  width_svg = 9, height_svg = 8.5,
+  options = list(
+    opts_hover(css = "stroke:black;stroke-width:1.2px;cursor:pointer;"),
+    opts_tooltip(
+      css = "background:#222;color:#fff;padding:8px 10px;border-radius:4px;font-size:12px;",
+      opacity = 0.95
+    ),
+    opts_zoom(min = 1, max = 8),
+    opts_toolbar(saveaspng = TRUE, position = "topright"),
+    opts_sizing(rescale = TRUE)
+  )
+)
+```
+
+>>>>>>> 1a7e9b2d7398f0552046812472b45d6c9c7ec587
