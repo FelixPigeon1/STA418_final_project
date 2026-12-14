@@ -6,12 +6,24 @@ format:
     theme:
       light: flatly
       dark: darkly
-authors: "Felix Miner"
+author:
+  - Felix Miner
+  - Delaney Kelley
+  - Derek Akers
+  - Levi Gatza
 ---
 
+# Introduction
+
+Presidential elections in the United States have immense impact on many aspects life for its people. Many fields are dedicated to determining how certain groups of people vote, and what factors contribute to those decisions. Within this report, we will be looking into the relationships between household income, poverty rates, and election results. 
+
+A few questions we seek to answer are: What is the effect of voting outcome on a county's median income? Does a county's poverty rate influence vote results? 
 
 ```{r}
+#| label: "Loading Packages"
 #| message: false
+#| echo: false
+# Loading packages for the report
 library(tidyverse)
 library(janitor)
 library(tigris)
@@ -23,166 +35,323 @@ library(ggiraph)
 library(patchwork)
 library(scales)
 library(lwgeom)
-library(gganimate)
+library(purrr)
 options(tigris_use_cache = TRUE)
 ```
 
 
 ```{r}
+#| label: "Loading Data"
 #| message: false
-census <- read_csv("datasets/census_data_county_2009-2024.csv")
-election <- read_csv("datasets/countypres_2000-2024.csv")
-counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2024) |>
-  st_transform(4326) |>
-  filter(as.integer(STATEFP) <= 56)
+# Load election and census data by state
+state_census <- read_csv("datasets/state_level/census_data_state_2008-2024.csv")
+state_election <- read_csv("datasets/state_level/1976-2024-president.csv")
+
+# Load election and census data by county
+county_census <- read_csv("datasets/county_level/census_data_county_2009-2024.csv")
+county_election <- read_csv("datasets/county_level/countypres_2000-2024.csv")
+
+# Create vectors for each of the 4 regions in the US: West, South, Midwest, and Northeast
+northeast_states <- c("CT","ME","MA","NH","RI","VT","NJ","NY","PA")
+midwest_states <- c("IN","IL","MI","OH","WI","IA","KS","MN","MO","NE","ND","SD")
+south_states <- c("DE","DC","FL","GA","MD","NC","SC","VA","WV","AL","KY","MS","TN","AR","LA","OK","TX")
+west_states <- c("AZ","CO","ID","MT","NV","NM","UT","WY","AK","CA","HI","OR","WA")
+
+# Create vector for election years for easy filtering
+election_years <- seq(2008, 2024, by = 4)
 ```
+
+```{r}
+#| label: Creating polygons for map visualizations
+
+# shift_geometry() moves Alaska/Hawaii/Puerto Rico into insets (works in ggplot2)
+lower48_dc_ak_hi <- function(x) filter(x, as.integer(STATEFP) <= 56)
+
+# Create object that contains state geospatial data from the Simple Features Package
+# We also exclude US territories like Puerto Rico with the filter step.
+states_sf <- states(cb = TRUE, resolution = "20m", year = 2023) |>
+  st_transform(4326) |>
+  filter(as.integer(STATEFP) <= 56) |>
+  lower48_dc_ak_hi() |>
+  shift_geometry()
+
+# Create object that contains county geospatial data from the Simple Features Package
+# We again exclude US territories like Puerto Rico.
+counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2023) |>
+  st_transform(4326) |>
+  filter(as.integer(STATEFP) <= 56) |>
+  lower48_dc_ak_hi() |>
+  shift_geometry()
+
+# Create object that contains our four main US regions.
+us_regions_sf <- states_sf |>
+  mutate(
+    region = case_when(
+      STUSPS %in% northeast_states ~ "Northeast",
+      STUSPS %in% midwest_states   ~ "Midwest",
+      STUSPS %in% south_states     ~ "South",
+      STUSPS %in% west_states      ~ "West",
+      TRUE                         ~ NA_character_
+    )
+  ) |>
+  filter(!is.na(region)) |>
+  group_by(region) |>
+  summarise(geometry = st_union(geometry))
+```
+
 
 # Data Introduction
 
-In this report, we are using election data from the MIT election labs as well as US Census data. 
-
-# Data Prep
-
-The MIT election data set uses rows certain rows to contain total counts for votes. As such, they are missing party values. 
+Below is the data dictionary for our US Census dataset by county.
+This data was sourced from the US Census at [https://www.census.gov/](https://www.census.gov/)
 
 ```{r}
-skim(election)
+#| label: "Census data dictionary"
+#| echo: false
+# Creating a data dictionary for census data
+census_data_dict <- tibble(Variable = colnames(county_census),
+                           Description = c("county's FIPS code used for geolocation",
+                                           "county name and the state it's located in",
+                                           "year of the census result",
+                                           "population of the county",
+                                           "median household income in the county",
+                                           "median household rent cost",
+                                           "median household housing costs for homeowners",
+                                           "proportion of the population that is female",
+                                           "proportion of the population that is male",
+                                           "proportion of the population that is 
+                                           25 and older living below the poverty line."))
+
+census_data_dict |>
+  flextable() |>
+  autofit()
 ```
 
-The data set has inconsistent snake case column names
+This table is the data dictionary for the US presidential election data by county. 
+This data was sourced from the MIT election labs at [https://electionlab.mit.edu/](https://electionlab.mit.edu/)
+```{r}
+#| label: "Election data dictionary"
+#| echo: false
+# Creating a data dictionary for election data
+election_data_dict <- tibble(Variable = colnames(county_election),
+                             Description = c("state where results were counted",
+                                             "county where results were counted",
+                                             "year the results were counted",
+                                             "postal abbreviation of the state",
+                                             "county FIPS code",
+                                             "government office the vote was for",
+                                             "name of the candidate",
+                                             "party of the candidate",
+                                             "number of votes for the candidate",
+                                             "total number of votes in that county",
+                                             "version",
+                                             "mode"))
+election_data_dict |>
+  flextable() |>
+  autofit()
+```
+
+# Data Cleaning and Preparation
+
+The MIT election data is stored in a long format, resulting in certain rows contain total counts for votes, rather than votes for a specific county. As such, they are missing party values. 
 
 ```{r}
-#| label: Renaming columns
-election <- election |>
+#| label: Renaming election data columns
+county_election <- county_election |>
   rename(candidate_votes = candidatevotes,
          total_votes = totalvotes,
          fips = county_fips) 
 ```
 
+# Exploratory Data Analysis
+
+## Census Data
+
+```{r}
+#| label: Displaying state poverty summary
+state_census |>
+  filter(year %in% seq(2008, 2024, by = 4)) |>
+  group_by(as.character(year))|>
+  summarise(
+    avg_poverty=mean(prop_poverty,na.rm=TRUE),
+    min_poverty=min(prop_poverty,na.rm=TRUE),
+    median_poverty=median(prop_poverty,na.rm=TRUE),
+    max_poverty=max(prop_poverty,na.rm=TRUE),
+    sd_poverty=sd(prop_poverty,na.rm=TRUE)
+  ) |>
+  flextable() |>
+  set_header_labels(values = c("year", "avg poverty", "min poverty", "median poverty", "max poverty", "poverty sd")) |>
+  colformat_double(digits = 2) |>
+  autofit()
+```
+
+Next we have the median household income summarized across all US counties in election years. We do not have data on 2020 as they are not included within the data set. 
+
+```{r}
+#| label: Displaying state median income summary
+state_census |>
+  filter(year %in% seq(2008, 2024, by = 4)) |>
+  group_by(as.character(year))|>
+  summarise(
+    avg_poverty=mean(median_income,na.rm=TRUE),
+    min_poverty=min(median_income,na.rm=TRUE),
+    median_poverty=median(median_income,na.rm=TRUE),
+    max_poverty=max(median_income,na.rm=TRUE),
+    sd_poverty=sd(median_income,na.rm=TRUE)
+  ) |>
+  flextable() |>
+  set_header_labels(values = c("year", "avg median income", "min median income", "median median income", "max median income", "median income sd")) |>
+  colformat_double(digits = 2) |>
+  autofit()
+```
+
+One important aspect to take note of is that the standard deviation of median income increases as the years go on. This is suggesting a that wealth disparity has been increasing over time. 
+
+## Election Data
+
+```{r}
+#| label: Cleaing election data set
+two_party_election <- state_election |>
+  filter(year %in% election_years) |>
+  filter(party_simplified == "DEMOCRAT" | party_simplified == "REPUBLICAN") |>
+  pivot_wider(id_cols = c(year, state, state_po, state_fips),
+              names_from = party_simplified,
+              values_from = candidatevotes,
+              values_fn = sum) |>
+  rename(
+    republican_votes = REPUBLICAN,
+    democrat_votes   = DEMOCRAT
+  ) |>
+  mutate(
+    state_fips = sprintf("%02d", as.integer(state_fips)),
+    total_votes      = republican_votes + democrat_votes,
+    margin           = (republican_votes - democrat_votes) / total_votes * 100,
+    lead             = case_when(margin > 0 ~ sprintf("R+%.1f", margin),
+                     margin < 0 ~ sprintf("D+%.1f", abs(margin)),
+                     TRUE ~ "Even"),
+    tooltip = sprintf(
+      "<b>%s, %s</b><br/>%s<br/>Democrat: %s (%.1f%%)<br/>Republican: %s (%.1f%%)",
+      htmltools::htmlEscape(str_to_title(state)), state_po, lead,
+      comma(democrat_votes),   democrat_votes / total_votes * 100,
+      comma(republican_votes), republican_votes / total_votes * 100
+    )
+  )
+```
+
+```{r}
+#| label: Creating bar chart of total votes by year
+
+election_winners <- tibble(
+  year = c(2008, 2012, 2016, 2020, 2024),
+  winning_party = c(
+    "DEMOCRAT",
+    "DEMOCRAT",
+    "REPUBLICAN",
+    "DEMOCRAT",
+    "REPUBLICAN"
+  )
+)
+
+votes_by_party <- state_election |>
+  filter(
+    year %in% election_years,
+    party_simplified %in% c("DEMOCRAT", "REPUBLICAN")
+  ) |>
+  group_by(year, party_simplified) |>
+  summarise(
+    total_votes = sum(candidatevotes, na.rm = TRUE), # replace if your vote column has a different name
+    .groups = "drop"
+  ) |>
+  left_join(election_winners, by = "year") |>
+  mutate(is_winner = party_simplified == winning_party)
+
+votes_by_party_plot <- ggplot(
+  votes_by_party,
+  aes(x = factor(year), y = total_votes, fill = party_simplified)
+) +
+  geom_col(position = position_dodge(width = 0.8), width = 0.7) +
+  scale_fill_manual(
+    values = c("DEMOCRAT" = "#2166ac", "REPUBLICAN" = "#b2182b"),
+    labels = c("DEMOCRAT" = "Democrat", "REPUBLICAN" = "Republican")
+  ) +
+  geom_text(
+    aes(label = if_else(is_winner == TRUE, "Winner", "")),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5,
+    size = 3.2,
+    fontface = "bold",
+    show.legend = FALSE
+  ) +
+  scale_y_continuous(
+    labels = label_number(scale_cut = cut_short_scale()),
+    expand = expansion(mult = c(0, 0.08))
+  ) +
+  labs(
+    title = "Total U.S. Votes by Party (2008–2024)",
+    x = "Election Year",
+    y = "Total Votes",
+    fill = "Party"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.major.x = element_blank()
+  )
+
+# Render the plot
+votes_by_party_plot
+```
+
 # 2024 Election
 
-```{r}
-#| label: Vote sum by party
-election_2024_sums <- election |>
-  filter(year == 2024) |>
-  group_by(state) |>
-  summarise(democrat_votes = sum(candidate_votes[party == "DEMOCRAT"], na.rm = TRUE),
-            republican_votes = sum(candidate_votes[party == "REPUBLICAN"], na.rm = TRUE),
-            other_votes = sum(candidate_votes[party == "LIBERTARIAN" | party == "GREEN" | party == "OTHER"], na.rm = TRUE),
-            total_votes = sum(candidate_votes), na.rm = TRUE)
-
-```
-The table below shows the number of votes in 2024 for each party.
-```{r}
-#| label: display 2024 vote sums
-election_2024_sums |>
-  select(-na.rm) |>
-  flextable()
-```
-
-Here is a bar chart showing the number of votes by party for the 2024 election.
+## Election Map
 
 ```{r}
-#| label: Vote Count Bar Graph
-#| warning: false
-
-party_cols <- c(
-  democrat_votes    = "#2166ac",
-  republican_votes  = "#b2182b"
-)
-
-party_labels <- c(
-  democrat_votes    = "Democrat",
-  republican_votes  = "Republican"
-)
-
-election_2024_sums |>
-  pivot_longer(
-    cols = c(democrat_votes, republican_votes),
-    names_to = "party",
-    values_to = "votes"
-  ) |>
-  mutate(
-    state = reorder(state, total_votes),
-    party = factor(party, levels = names(party_cols))
-  ) |>
-  ggplot(aes(x = votes, y = state, fill = party)) +
-  geom_col(position = position_dodge2(reverse = TRUE, padding = 0.5), width = 1) +
-  scale_fill_manual(values = party_cols, labels = party_labels, name = "Party") +
-  scale_y_discrete(position = "left") +
-  scale_x_continuous(expand = expansion(mult = c(0,0.1)),
-                     labels = scales::label_comma()) +
-  labs(
-    title = "Total vote count by state for the 2024 election",
-    y = NULL,
-    x = "Total Votes"
-  ) +
-  theme_few() +
-  theme(axis.text.y = element_text(size = 6),
-        legend.position = "bottom")
-```
-
-# Poverty proportion in 2024
-
-```{r}
-#| label: creating map geometry objects for states and counties
-lower48_dc_ak_hi <- function(x) filter(x, as.integer(STATEFP) <= 56)
-
-#Moving Alaska and Hawaii underneath the rest of the states with shift geometry
-#Getting the county boundaries
-counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2023) |>
-  lower48_dc_ak_hi() |>
-  shift_geometry()
-
-#Getting the state boundaries
-states_sf <- states(cb = TRUE, resolution = "20m", year = 2023) |>
-  lower48_dc_ak_hi() |>
-  shift_geometry()
+#| label: Creating party vectors
+#| echo: false
+parties   <- c("Democrat", "Republican")
+party_cols <- c(Democrat = "#2166ac", Republican = "#b2182b", Other = "#7f7f7f")
 ```
 
 ```{r}
-#| label: Preparing poverty data
-poverty_prop_2024 <- census |>
-  filter(year == 2024, !is.na(geoid))
+#| label: Preparing election data
+#| echo: false
+election_2024 <- two_party_election |>
+  filter(year == 2024, !is.na(state_fips))
 
-#Perform a left join with the county boundary data and our census data.
-#We use the FIPS codes as our primary key for all three data sets. (census, votes, and geographic data)
-poverty_2024_map_data <- counties_sf |>
-  left_join(poverty_prop_2024, by = c("GEOID" = "geoid"))
+election_2024_map_data <- states_sf |>
+  left_join(election_2024, by = c("GEOID" = "state_fips"))
+
+unmatched <- election_2024_map_data |> st_drop_geometry() |> filter(is.na(margin))
+#message(nrow(unmatched), " map states have no vote data")
 ```
 
 ```{r}
-#| label: Making the 2024 poverty map tooltip
-poverty_2024_map_data <- poverty_2024_map_data |>
-  mutate(
-  tooltip = sprintf(
-      "<b>%s</b><br/>Poverty rate: %.1f%%",
-      htmltools::htmlEscape(str_to_title(county_state)), prop_poverty * 100))
-```
+#| label: Creating 2024 election map
+margin_labels <- function(x) {
+  case_when(x > 0 ~ paste0("R+", x), x < 0 ~ paste0("D+", abs(x)), TRUE ~ "Even")
+}
 
-```{r}
-#| label: Making the poverty map
-poverty_map <- ggplot() +
-  # Make the counties highlight when hovered to plot
+# lim defines state saturation
+lim <- 60
+
+election_2024_map <- ggplot() +
   geom_sf_interactive(
-    data = poverty_2024_map_data,
-    aes(fill = prop_poverty, tooltip = tooltip, data_id = GEOID),
+    data = election_2024_map_data,
+    aes(fill = margin, tooltip = tooltip, data_id = GEOID),
     color = "white", linewidth = 0.05
   ) +
-  # Add state borders to plot
- geom_sf(data = states_sf, fill = NA, color = "grey30", linewidth = 0.2) +
-  # Add gradient to counties, blue for low margin, red for high margin.
-  # Add guide that shows the gradient range.
+  geom_sf(data = states_sf, fill = NA, color = "grey30", linewidth = 0.2) +
   scale_fill_gradient2(
-    low = "white", high = "#ff7b00",
-    oob = squish, na.value = "grey85", midpoint = 0.1,
-    breaks = seq(0, 0.5, by = 0.1), 
+    low = party_cols[["Democrat"]], mid = "#f7f7f7", high = party_cols[["Republican"]],
+    midpoint = 0, limits = c(-lim, lim), oob = squish, na.value = "grey85",
+    breaks = seq(-lim, lim, by = 20), labels = margin_labels,
     guide = guide_colorbar(title = NULL, barwidth = 14, barheight = 0.5)
   ) +
   labs(
-    title = paste("2024 Poverty rate by counnty"),
-    subtitle = "Percentage of population at or under the poverty line (hover over a county)",
-    caption = "Source: US Census"
+    title = paste(2024, "presidential election by county"),
+    subtitle = "Margin of victory, in percentage points (hover over a county)",
+    caption = "Source: MIT Election Lab, County Presidential Election Returns"
   ) +
   theme_void(base_size = 12) +
   theme(
@@ -194,9 +363,9 @@ poverty_map <- ggplot() +
 ```
 
 ```{r}
-#| label: Rendering the poverty map
+#| label: Render 2024 election map
 girafe(
-  ggobj = poverty_map,
+  ggobj = election_2024_map,
   width_svg = 9, height_svg = 8.5,
   options = list(
     opts_hover(css = "stroke:black;stroke-width:1.2px;cursor:pointer;"),
@@ -210,4 +379,151 @@ girafe(
   )
 )
 ```
+
+## Median Income Map
+
+```{r}
+#| label: Preparing median income data
+state_median_income_2024 <- state_census |>
+  filter(year == 2024, !is.na(geoid)) 
+
+#Perform a left join with the county boundary data and our census data.
+#We use the FIPS codes as our primary key for all three data sets. (census, votes, and geographic data)
+state_median_income_2024_geo <- states_sf |>
+  left_join(state_median_income_2024, by = c("GEOID" = "geoid"))
+```
+
+```{r}
+#| label: Making the 2024 poverty map tooltip
+state_median_income_2024_geo <- state_median_income_2024_geo |>
+  mutate(
+  tooltip = sprintf(
+      "<b>%s</b><br/>Median household income: $%i",
+      htmltools::htmlEscape(str_to_title(county_state)), median_income))
+```
+
+```{r}
+#| label: Making the poverty map
+median_income_2024_map <- ggplot() +
+  # Make the counties highlight when hovered to plot
+  geom_sf_interactive(
+    data = state_median_income_2024_geo,
+    aes(fill = median_income, tooltip = tooltip, data_id = GEOID),
+    color = "white", linewidth = 0.05
+  ) +
+  # Add state borders to plot
+ geom_sf(data = states_sf, fill = NA, color = "grey30", linewidth = 0.2) +
+  # Add gradient to states, deeper green for higher median income
+  # Add guide that shows the gradient range.
+  scale_fill_gradient2(
+    low = "white", high = "#186B12",
+    oob = squish, na.value = "grey85", midpoint = 60000,
+    breaks = seq(min(state_median_income_2024$median_income), max(state_median_income_2024$median_income), by = 10000), 
+    guide = guide_colorbar(title = NULL, barwidth = 14, barheight = 0.5)
+  ) +
+  labs(
+    title = paste("2024 Median Income by state"),
+    subtitle = "Median household income (hover over a state)",
+    caption = "Source: US Census"
+  ) +
+  theme_void(base_size = 12) +
+  theme(
+    legend.position = "bottom",
+    plot.title = element_text(face = "bold", size = 16, hjust = 0.5),
+    plot.subtitle = element_text(hjust = 0.5, color = "grey30"),
+    plot.caption = element_text(color = "grey40", size = 8)
+  )
+```
+
+```{r}
+#| label: Rendering the interactive poverty map
+girafe(
+  ggobj = median_income_2024_map,
+  width_svg = 9, height_svg = 8.5,
+  options = list(
+    opts_hover(css = "stroke:black;stroke-width:1.2px;cursor:pointer;"),
+    opts_tooltip(
+      css = "background:#222;color:#fff;padding:8px 10px;border-radius:4px;font-size:12px;",
+      opacity = 0.95
+    ),
+    opts_zoom(min = 1, max = 8),
+    opts_toolbar(saveaspng = TRUE, position = "topright"),
+    opts_sizing(rescale = TRUE)
+  )
+)
+```
+
+
+# Monte Carlo Method for Population estimates
+
+The 1-year American Community Survey collects information about a states population demographics. These surveys typically report a 90% margin of error. We can attempt to verify this metric by employing a monte carlo method. Here, we will focus on the populations within Michigan in 2024.
+
+```{r}
+#| label: Preparing data for simulation
+
+set.seed(1994)
+
+# Filter data for Michigan 2024
+mi_rows <- state_census |>
+  mutate(geoid = as.character(geoid)) |>
+  filter(year == 2024, county_state == "Michigan")
+
+
+mi_total_pop <- if (any(mi_rows$geoid == "26")) {
+  mi_rows |>
+    filter(geoid == "26") |>
+    pull(population) |>
+    first()
+} else {
+  sum(mi_rows$population, na.rm = TRUE)
+}
+
+stopifnot(length(mi_total_pop) == 1, !is.na(mi_total_pop), mi_total_pop > 0)
+
+# Convert 90% margin of error to standard error (SE = MOE_90 / 1.645)
+mi_moe_90 <- mi_total_pop * 0.02
+mi_se     <- mi_moe_90 / 1.645
+
+# Run 10,000 sims to estimate Michigan's population
+n_sims <- 10000
+mi_pop_sims <- pmax(0, rnorm(n_sims, mean = mi_total_pop, sd = mi_se))
+
+# Summarizing the statewide 2024 population estimate and 90% confidence interval
+mi_state_summary <- tibble(
+  state          = "Michigan",
+  year           = 2024,
+  reported_pop   = mi_total_pop,
+  mc_mean        = mean(mi_pop_sims),
+  mc_sd          = sd(mi_pop_sims),
+  ci90_low       = quantile(mi_pop_sims, 0.05),
+  ci90_high      = quantile(mi_pop_sims, 0.95),
+  mc_moe90       = (ci90_high - ci90_low) / 2
+)
+
+mi_state_summary |>
+  flextable() |>
+  autofit()
+
+# Visualize the simulated statewide population distribution
+ggplot(tibble(sim_pop = mi_pop_sims), aes(x = sim_pop)) +
+  geom_histogram(bins = 40, fill = "#2E74C0", color = "white", alpha = 0.85) +
+  geom_vline(
+    xintercept = c(mi_state_summary$ci90_low, mi_state_summary$ci90_high),
+    linetype = "dashed",
+    color = "#CB454A",
+    linewidth = 0.8
+  ) +
+  scale_x_continuous(labels = label_comma()) +
+  labs(
+    title = "Monte Carlo Estimate of Michigan's 2024 Total Population",
+    subtitle = "10,000 simulations with 90% confidence intervals",
+    x = "Simulated Statewide Population",
+    y = "Number of Simulations",
+    caption = "Data source: US Cesus and tidycensus r package"
+  ) +
+  theme_minimal(base_size = 12)
+
+```
+
+We can be 90% confident that the true population for Michigan in 2024 is between 9.94 million and 10.34 million people. 
 
