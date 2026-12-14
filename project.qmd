@@ -7,8 +7,10 @@ format:
       light: flatly
       dark: darkly
 authors: "Felix Miner, Delaney Kelley, Levi Gatza, Derek Akers"
+editor: 
+  markdown: 
+    wrap: 72
 ---
-
 
 ```{r}
 #| message: false
@@ -27,7 +29,6 @@ library(gganimate)
 options(tigris_use_cache = TRUE)
 ```
 
-
 ```{r}
 #| message: false
 census <- read_csv("datasets/census_data_county_2009-2024.csv")
@@ -39,11 +40,13 @@ counties_sf <- counties(cb = TRUE, resolution = "20m", year = 2024) |>
 
 # Data Introduction
 
-In this report, we are using election data from the MIT election labs as well as US Census data. 
+In this report, we are using election data from the MIT election labs as
+well as US Census data.
 
 # Data Prep
 
-The MIT election data set uses rows certain rows to contain total counts for votes. As such, they are missing party values. 
+The MIT election data set uses rows certain rows to contain total counts
+for votes. As such, they are missing party values.
 
 ```{r}
 skim(election)
@@ -72,7 +75,9 @@ election_2024_sums <- election |>
             total_votes = sum(candidate_votes), na.rm = TRUE)
 
 ```
+
 The table below shows the number of votes in 2024 for each party.
+
 ```{r}
 #| label: display 2024 vote sums
 election_2024_sums |>
@@ -80,7 +85,8 @@ election_2024_sums |>
   flextable()
 ```
 
-Here is a bar chart showing the number of votes by party for the 2024 election.
+Here is a bar chart showing the number of votes by party for the 2024
+election.
 
 ```{r}
 #| label: Vote Count Bar Graph
@@ -211,4 +217,172 @@ girafe(
 )
 ```
 
->>>>>>> 1a7e9b2d7398f0552046812472b45d6c9c7ec587
+## Delaney's section stringr categorical plot
+
+```{r}
+#| message: false
+#| warning: false
+
+library(stringr)
+library(lubridate)
+library(naniar)
+
+```
+
+### Census Bureau designated divisions in the United states
+
+source [wiki census buraeu
+divisions](https://en.wikipedia.org/wiki/List_of_regions_of_the_United_States)
+
+**New England** - Massachusetts - Connecticut - Maine - Vermont - New
+Hampshire - Rhode Island
+
+**Mid Atlantic** - New York - New Jersey - Pennsylvania
+
+**East North Central** - Illinois - Indiana - Michigan - Ohio -
+Wisconsin
+
+**West North Central** - Iowa - Kansas - Minnesota - Missouri -
+Nebraska - North Dakota - South Dakota
+
+**South Atlantic** - Delaware - District of Columbia - Florida -
+Georgia - Maryland - North Carolina - South Carolina - Virginia - West
+Virginia
+
+**East South Central** - Alabama - Kentucky - Mississippi - Tennessee
+
+**West South Central** - Arkansas - Louisiana - Oklahoma - Texas
+
+**Mountain** - Arizona - Colorado - Idaho - Montana - Nevada - New
+Mexico - Utah - Wyoming
+
+**Pacific** - Alaska - California - Hawaii - Oregon - Washington
+
+### State level population in poverty for 2024
+
+Three unique stringr functions are used to manipulate a string in a
+reasonably meaningful way.\
+str_to_upper(str_trim(str_split_i(county_state, pattern = ',', i = 2)))
+
+```{r}
+# Get total population in poverty for each state
+census_totals_2024 <- census |>
+  filter(year == 2024) |>
+  group_by(state = str_to_upper(str_trim(str_split_i(county_state, pattern = ',', i = 2))))|>
+  summarize(total_population = sum(population), total_poverty = sum(prop_poverty * population))
+
+# census_totals_2024
+# nrow(census_totals_2024)
+```
+
+### Joining election data from 2024 with census totals from 2024
+
+Merging / joining at least two tables of data together to produce the
+results of tables or visualizations
+
+```{r}
+# left join with election on left, because census data includes Puerto Rico but election data doesn't
+total_election_poverty_data_2024 <- left_join(election_2024_sums, census_totals_2024)
+
+total_election_poverty_data_2024 <- total_election_poverty_data_2024
+# nrow(total_election_poverty_data_2024)
+```
+
+### Grouping data into Census Bureau divisions
+
+```{r}
+NewEngland <- c("MASSACHUSETTS", "CONNECTICUT", "MAINE", "VERMONT", "NEW HAMPSHIRE", "RHODE ISLAND")
+
+MidAtlantic <- c("NEW YORK", "NEW JERSEY", "PENNSYLVANIA")
+
+EastNorthCentral <- c("ILLINOIS", "INDIANA", "MICHIGAN", "OHIO", "WISCONSIN")
+
+WestNorthCentral <- c("IOWA", "KANSAS", "MINNESOTA", "MISSOURI", "NEBRASKA", "NORTH DAKOTA", "SOUTH DAKOTA")  
+
+SouthAtlantic <- c("DELAWARE", "DISTRICT OF COLUMBIA", "FLORIDA", "GEORGIA", "MARYLAND", "NORTH CAROLINA", "SOUTH CAROLINA", "VIRGINIA", "WEST VIRGINIA")  
+
+EastSouthCentral <- c("ALABAMA", "KENTUCKY", "MISSISSIPPI", "TENNESSEE")  
+
+WestSouthCentral <- c("ARKANSAS", "LOUISIANA", "OKLAHOMA", "TEXAS")
+
+Mountain <- c("ARIZONA", "COLORADO", "IDAHO", "MONTANA", "NEVADA", "NEW MEXICO", "UTAH", "WYOMING")  
+
+Pacific <- c("ALASKA", "CALIFORNIA", "HAWAII", "OREGON", "WASHINGTON") 
+
+```
+
+```{r}
+region_divisions_2024_data <- total_election_poverty_data_2024 %>%
+  mutate(region = case_when(
+    state %in% NewEngland ~ "New England",
+    state %in% MidAtlantic ~ "Mid Atlantic",
+    state %in% EastNorthCentral ~ "East North Central",
+    state %in% WestNorthCentral ~ "West North Central",
+    state %in% SouthAtlantic ~ "South Atlantic",
+    state %in% EastSouthCentral ~ "East South Central",
+    state %in% WestSouthCentral ~ "West South Central",
+    state %in% Mountain ~ "Mountain",
+    state %in% Pacific ~ "Pacific",
+    .default = "no region"
+  ))
+
+poverty_election_data_by_region <- region_divisions_2024_data |>
+  group_by(region) |>
+  summarize(total_population = sum (total_population), 
+            total_votes = sum(total_votes),
+            prop_democrat_votes = round(sum(democrat_votes)/total_votes, digits = 3),
+            prop_republican_votes = round(sum(republican_votes)/total_votes, digits = 3),
+            prop_other_votes = round(sum(other_votes)/total_votes, digits = 3),
+            mean_poverty_prop = round(mean(total_poverty / total_population), digits = 3),
+            sd_poverty_prop = round(sd(total_poverty/total_population), digits = 3),
+            )
+```
+
+Tables of summary statistic
+
+```{r}
+#| tab.id: "2024DataByRegion"
+data_by_region_2024 <- flextable(poverty_election_data_by_region) |>
+  set_caption(caption = "Table 2024 Data by Region: Democratic and Reublican vote proportions and mean and standard deviation of poverty rate per U.S. region")
+data_by_region_2024
+```
+
+## Missingness of Poverty and Election data by Region
+
+```{r}
+gg_miss_var(poverty_election_data_by_region,show_pct = TRUE, facet = region)
+```
+
+### Categorical Plot
+```{r}
+poverty_election_data_by_region |>
+  filter(region != "Mountain") |>
+  ggplot(aes(x = region, y = prop_democrat_votes)) +
+  geom_col(fill="lightblue") +
+  scale_y_continuous(expand = expansion(c(0, 0.1))) + 
+  labs(
+    title = "2024 Proportion U.S. Regions voted Democrat",
+    x = "Region", 
+    y = "Mean Poverty Proportion",
+    
+  ) + 
+  theme_few() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "botton")
+
+poverty_election_data_by_region |>
+  filter(region != "Mountain") |>
+  ggplot(aes(x = region, y = prop_republican_votes)) +
+  geom_col(fill = "pink") +
+  scale_y_continuous(expand = expansion(c(0, 0.1))) + 
+  labs(
+    title = "2024 Proportion U.S. Regions voted Republican",
+    x = "Region", 
+    y = "Mean Poverty Proportion",
+    
+  ) + 
+  theme_few() +
+  theme(axis.text.x = element_text(angle = 45, hjust = 1),
+        legend.position = "botton")
+```
+
