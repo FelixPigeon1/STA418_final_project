@@ -180,16 +180,18 @@ county_election <- county_election |>
          fips = county_fips) 
 ```
 
-<<<<<<< HEAD
-
 Changing candidate names to format (First Last).
 ```{r}
 format_candidate_names <- state_election |>
   mutate(candidate = str_to_title(str_remove_all(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1))), pattern = ', | "')))
 
 head(format_candidate_names$candidate, 5)
-=======
+```
+
 ```{r}
+#| warning: false
+#| message: false
+#| error: false
 # Convert date values to date objects with lubridate
 # 6 values fail to convert as these presidents are still alive, and therefore do not have a death date value.
 president_timeline <- president_timeline |>
@@ -199,7 +201,6 @@ president_timeline <- president_timeline |>
     TermBegin = dmy(TermBegin),
     TermEnd = dmy(TermEnd)
   )
->>>>>>> felix_new
 ```
 
 
@@ -661,7 +662,9 @@ income_correlations <- income_voting|>
     .groups="drop"
   )
 
-income_correlations
+income_correlations |>
+  flextable() |>
+  autofit()
 
 income_voting |>
   group_by(year) |>
@@ -699,7 +702,5 @@ For this visualization, I separated the counties into the four conventional Cens
 ## Limitations
 
 What I found particularly interesting was that all four regions experienced a shift in the same direction. In 2012, the relationship between median household income and Republican vote share was relatively weak, with the South actually having a slightly positive correlation. By 2024, every region had a negative correlation, with the West (-0.515) and Northeast (-0.475) showing the strongest relationships. Looking at all 2,730 counties collectively, the correlation went from -0.104 in 2012 to -0.312 in 2024. Higher-income counties tended to have lower Republican vote shares, and this relationship became more pronounced over time. Granted, each county is weighted equally regardless of population, and we're working with the median income of counties, not the income of individual voters. This gives us an idea of how the relationship has evolved, but doesn't necessarily tell us why.
-
-# 
 
 
