@@ -32,6 +32,9 @@ library(patchwork)
 library(scales)
 library(lwgeom)
 library(purrr)
+library(stringr)
+library(naniar)
+library(lubridate)
 options(tigris_use_cache = TRUE)
 ```
 
@@ -147,6 +150,21 @@ election_data_dict |>
   autofit()
 ```
 
+Visualize missingness of county census
+```{r}
+gg_miss_var(county_census, show_pct = TRUE, facet = year)
+```
+Median monthly rent, home, and income costs are missing more frequently in most of the years. Median Monthly rent tends to be missing a lot more than the rest in years greater than 2018.  
+Potential impact on 
+
+```{r}
+format_candidate_names <- state_election |>
+  mutate(candidate = str_to_title(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1)))))
+
+format_candidate_names$candidate
+```
+
+
 # Data Cleaning and Preparation
 
 The MIT election data is stored in a long format, resulting in certain rows contain total counts for votes, rather than votes for a specific county. As such, they are missing party values. 
@@ -158,6 +176,16 @@ county_election <- county_election |>
          total_votes = totalvotes,
          fips = county_fips) 
 ```
+
+
+Changing candidate names to format (First Last).
+```{r}
+format_candidate_names <- state_election |>
+  mutate(candidate = str_to_title(str_remove_all(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1))), pattern = ', | "')))
+
+format_candidate_names$candidate
+```
+
 
 # Exploratory Data Analysis
 
