@@ -6,15 +6,7 @@ format:
     theme:
       light: flatly
       dark: darkly
-<<<<<<< HEAD
 authors: "Felix Miner, Delaney Kelley, Levi Gatza, Derek Akers"
-=======
-author:
-  - Felix Miner
-  - Delaney Kelley
-  - Derek Akers
-  - Levi Gatza
->>>>>>> 696c591 (added new maps, monte carlo method, and data dictionaries)
 ---
 
 # Introduction
@@ -48,12 +40,12 @@ options(tigris_use_cache = TRUE)
 #| label: "Loading Data"
 #| message: false
 # Load election and census data by state
-state_census <- read_csv("datasets/state_level/census_data_state_2008-2024.csv")
-state_election <- read_csv("datasets/state_level/1976-2024-president.csv")
+state_census <- read_csv("datasets/census_data_state_2008-2024.csv")
+state_election <- read_csv("datasets/1976-2024-president.csv")
 
 # Load election and census data by county
-county_census <- read_csv("datasets/county_level/census_data_county_2009-2024.csv")
-county_election <- read_csv("datasets/county_level/countypres_2000-2024.csv")
+county_census <- read_csv("datasets/census_data_county_2009-2024.csv")
+county_election <- read_csv("datasets/countypres_2000-2024.csv")
 
 # Create vectors for each of the 4 regions in the US: West, South, Midwest, and Northeast
 northeast_states <- c("CT","ME","MA","NH","RI","VT","NJ","NY","PA")
@@ -384,9 +376,6 @@ girafe(
 )
 ```
 
-<<<<<<< HEAD
->>>>>>> 1a7e9b2d7398f0552046812472b45d6c9c7ec587
-=======
 ## Median Income Map
 
 ```{r}
@@ -534,4 +523,108 @@ ggplot(tibble(sim_pop = mi_pop_sims), aes(x = sim_pop)) +
 
 We can be 90% confident that the true population for Michigan in 2024 is between 9.94 million and 10.34 million people. 
 
->>>>>>> 696c591 (added new maps, monte carlo method, and data dictionaries)
+
+## Derek's code
+# Importing Data
+
+```{r}
+census_data <- read.csv("datasets/census_data_county_2009-2024.csv")
+election_data <- read.csv("datasets/countypres_2000-2024.csv")
+```
+
+# Prepping the Data
+
+I wanted to see if the linear relationship between median household income and Republican vote share has changed over time. I used 2012, 2016, and 2024 since those are the election years available in both county-level datasets.
+
+```{r}
+census_income <- census_data|>
+  filter(year %in% c(2012,2016,2024))|>
+  mutate(county_fips=as.integer(geoid))|>
+  select(year,county_fips,county_state,median_income)
+
+election_income <- election_data|>
+  filter(year %in% c(2012,2016,2024),mode=="TOTAL",
+         !is.na(county_fips))|>
+  group_by(year,county_fips,state_po)|>
+  summarise(
+    republican_votes=sum(candidatevotes[party=="REPUBLICAN"],na.rm=TRUE),
+    total_votes=max(totalvotes,na.rm=TRUE),
+    .groups="drop"
+  )|>
+  mutate(republican_share=republican_votes/total_votes)
+
+#As with my original visualization, I kept only TOTAL voting records
+#to avoid double-counting votes. This does exclude counties without
+#that designation in the election data.
+```
+
+# Combining Data and Creating Regions
+
+```{r}
+income_voting <- census_income|>
+  inner_join(election_income,by=c("year","county_fips"))|>
+  filter(!is.na(median_income),between(republican_share,0,1))|>
+  mutate(region=case_when(
+    state_po %in% c("CT","ME","MA","NH","RI","VT","NJ","NY","PA")~"Northeast",
+    state_po %in% c("IN","IL","MI","OH","WI","IA","KS","MN","MO","NE","ND","SD")~"Midwest",
+    state_po %in% c("DE","DC","FL","GA","MD","NC","SC","VA","WV","AL","KY","MS","TN","AR","LA","OK","TX")~"South",
+    state_po %in% c("AZ","CO","ID","MT","NV","NM","UT","WY","AK","CA","HI","OR","WA")~"West"
+  ))|>
+  group_by(county_fips)|>
+  filter(n_distinct(year)==3)|>
+  ungroup()
+
+#I used the four conventional Census regions and kept only counties
+#represented in all three election years. This way we're comparing
+#the same counties over time rather than three different samples.
+```
+
+# Measuring the Relationship
+
+```{r}
+income_correlations <- income_voting|>
+  group_by(region,year)|>
+  summarise(
+    counties=n(),
+    correlation=cor(median_income,republican_share),
+    .groups="drop"
+  )
+
+income_correlations
+
+income_voting|>
+  group_by(year)|>
+  summarise(
+    counties=n(),
+    correlation=cor(median_income,republican_share)
+  )
+```
+
+# Income and Republican Vote Share Over Time
+
+```{r}
+income_correlations|>
+  ggplot(aes(x=year,y=correlation,color=region))+
+  geom_hline(yintercept=0,linetype="dashed",color="gray50")+
+  geom_line(linewidth=1)+
+  geom_point(size=3)+
+  scale_x_continuous(breaks=c(2012,2016,2024))+
+  labs(
+    title="Median Household Income and Republican Vote Share",
+    subtitle="County-level correlations by region, 2012-2024",
+    x="Election Year",
+    y="Correlation Coefficient (r)",
+    color="Region",
+    caption="Same 2,730 counties in each election year; TOTAL voting records only."
+  )+
+  theme_minimal()+
+  theme(legend.position="bottom")
+```
+
+# Interpretation
+
+For this visualization, I separated the counties into the four conventional Census regions (Midwest, Northeast, South, and West). I also restricted the data to the same 2,730 counties across all three election years. This was done so that changes in the correlation weren't attributable to changes in which counties were being analyzed. Counties without usable TOTAL voting records or corresponding income data were excluded. I didn't adjust median household income for inflation because the correlations were calculated independently for each year — applying a uniform inflation adjustment wouldn't change the correlation coefficients.
+
+# Limitations
+
+What I found particularly interesting was that all four regions experienced a shift in the same direction. In 2012, the relationship between median household income and Republican vote share was relatively weak, with the South actually having a slightly positive correlation. By 2024, every region had a negative correlation, with the West (-0.515) and Northeast (-0.475) showing the strongest relationships. Looking at all 2,730 counties collectively, the correlation went from -0.104 in 2012 to -0.312 in 2024. Higher-income counties tended to have lower Republican vote shares, and this relationship became more pronounced over time. Granted, each county is weighted equally regardless of population, and we're working with the median income of counties, not the income of individual voters. This gives us an idea of how the relationship has evolved, but doesn't necessarily tell us why.

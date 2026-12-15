@@ -1,0 +1,154 @@
+---
+title: "STA418-FinalProjectActivity"
+author: "Delaney Kelley"
+format: 
+  html:
+    theme: minty
+    self-contained: true
+    embed-resources: true
+editor: visual
+error: true
+warning: false
+date: today
+date-format: medium
+---
+
+## 1
+
+Import your data set into R.
+
+```{r}
+#| message: false
+#| warning: false
+library(tidyverse)
+library(knitr)
+library(skimr)
+library(ggplot2)
+library(tidyverse)
+library(utils)
+library(naniar)
+library(scales)
+library(ggthemes)
+```
+
+```{r}
+census_data <- read_csv("./datasets/census_data_county_2009-2024.csv")
+
+county_election_data <- read_csv("./datasets/countypres_2000-2024.csv")
+```
+
+## 2
+
+Explore and display high-level characteristics of your data set, e.g., important variables and their types, different levels for factor variables, any patterns of missing values using functions we have covered in class.
+
+```{r}
+# important county election data variables and their types
+# county_fips, candidate votes, total votes, version, mode
+print("County Election Data")
+# county_fips is the county's FIPS code
+str(county_election_data$county_fips)
+# version num
+str(county_election_data$version)
+# mode chr
+str(county_election_data$mode)
+# party, political parties, Dem, Rep, Lib, Other, Green
+str(county_election_data$party)
+
+# candidate votes number of votes for a specific candidate
+# total votes number of total votes cast in election
+skim(county_election_data)
+
+```
+
+```{r}
+# important census data variables and their types
+# geoid, median_monthly_rent_cost, median_monthly_home_cost
+print("Census Data")
+# geographic id (2nums) State FIPS code + (3nums) county FIPS code = 5digits total
+str(census_data$geoid)
+# med monthly rent cost for renters
+str(census_data$median_monthly_rent_cost)
+# med monthly home cost for homeowners
+str(census_data$median_monthly_home_cost)
+# prop proportion num of male, female, or 25+ years old living in poverty
+skim(census_data)
+
+```
+
+```{r}
+# missingness census data
+# var with most missing median income, median monthly rent, median monthly home, prop poverty
+gg_miss_var(census_data, show_pct = TRUE, facet = year) +
+  theme(axis.text.y = element_text(size = 8))
+  
+
+```
+
+```{r}
+# missingness country election data
+# var with most missing mode and party
+
+gg_miss_var(county_election_data, show_pct = TRUE, facet = year) +
+  theme(axis.text.y = element_text(size = 8))
+```
+
+## 3
+
+Obtain at least one table of group-level summary statistics for a quantitative variable in your data set using code we have covered in class.
+
+```{r}
+votes_by_party_each_year <- county_election_data |>
+  group_by(year, party) |>
+  summarize(votes_per_party = sum(candidatevotes))
+
+votes_by_party_each_year
+```
+
+## 4
+
+Obtain at least one frequency table showing the cross-section of two categorical variables in your data set using code we have covered in class.
+
+```{r}
+election_party_freq <- county_election_data |>
+  group_by(year, party) |>
+  summarise(vote_percent = sum(candidatevotes) / sum(totalvotes))
+
+election_party_freq <- election_party_freq |>
+  pivot_wider(
+    names_from = party,
+    values_from = vote_percent
+  )
+
+election_party_freq
+  
+
+```
+
+## 5
+
+Create at least one ggplot visualization for your data, including appropriate labels with units of measurement when applicable and a specified theme.
+
+```{r}
+# remove missing values
+votes_by_party_each_year <- votes_by_party_each_year[complete.cases(votes_by_party_each_year),]
+  
+
+votes_by_party_each_year$party <- factor(votes_by_party_each_year$party, levels= c("DEMOCRAT", "REPUBLICAN", "LIBERTARIAN", "GREEN", "OTHER"))
+
+votes_by_party_each_year |> slice_max(votes_per_party)
+
+```
+
+```{r}
+
+votes_by_party_each_year |> 
+  ggplot(aes(x = year, y = votes_per_party, fill = party)) +
+  geom_col(position = "dodge") +
+  scale_y_continuous(expand= c(0, 0.5), labels = label_comma(), breaks = seq(12500000, 200000000, by = 12500000)) +
+  scale_x_continuous(breaks = seq(2000, 2024, by=4)) +
+  scale_fill_manual(values = c("blue", "red", "yellow", "green", "grey")) +
+  labs(title = "Total votes for each party every election year (2000-2024)", 
+       x = "Election year", y = "Total Number of Votes") +
+  theme_hc() +
+  theme(legend.position = "bottom")
+```
