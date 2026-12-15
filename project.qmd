@@ -164,12 +164,6 @@ format_candidate_names <- state_election |>
 
 head(format_candidate_names$candidate, 5)
 ```
-Find mean president age and standard deviation
-```{r}
-president_bday <- read_csv("datasets/president_birthdays")
-```
-
-
 
 # Data Cleaning and Preparation
 
