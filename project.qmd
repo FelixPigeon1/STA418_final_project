@@ -58,6 +58,9 @@ west_states <- c("AZ","CO","ID","MT","NV","NM","UT","WY","AK","CA","HI","OR","WA
 
 # Create vector for election years for easy filtering
 election_years <- seq(2008, 2024, by = 4)
+
+# Load presidential timeline data set
+president_timeline <- read_csv("datasets/president_timelines.csv")
 ```
 
 ```{r}
@@ -177,6 +180,7 @@ county_election <- county_election |>
          fips = county_fips) 
 ```
 
+<<<<<<< HEAD
 
 Changing candidate names to format (First Last).
 ```{r}
@@ -184,6 +188,18 @@ format_candidate_names <- state_election |>
   mutate(candidate = str_to_title(str_remove_all(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1))), pattern = ', | "')))
 
 head(format_candidate_names$candidate, 5)
+=======
+```{r}
+# Convert date values to date objects with lubridate
+# 6 values fail to convert as these presidents are still alive, and therefore do not have a death date value.
+president_timeline <- president_timeline |>
+  mutate(
+    Birth = dmy(Birth),
+    Death = dmy(Death),
+    TermBegin = dmy(TermBegin),
+    TermEnd = dmy(TermEnd)
+  )
+>>>>>>> felix_new
 ```
 
 
@@ -265,6 +281,25 @@ two_party_election <- state_election |>
 ```{r}
 #| label: Creating bar chart of total votes by year
 
+# Make vector of winning presidents to display on the visualization
+# This data set does not include the winners of 2020 and 2024, Joe Biden and Donald Trump. 
+# We will add these rows in manually instead, data is sourced from wikipedia.
+winning_presidents <- president_timeline |>
+  filter(Index >= 43) |>
+  add_row(Index = 46, 
+          Name = "Joe Biden", 
+          Birth = mdy("November 20, 1942"), 
+          Death = NULL, 
+          TermBegin = mdy("January 20, 2021"), 
+          TermEnd = mdy("January 20, 2025")) |>
+  add_row(Index = 47, 
+          Name = "Donald Trump", 
+          Birth = mdy("June 14, 1946"), 
+          Death = NULL, 
+          TermBegin = mdy("January 20, 2025"), 
+          TermEnd = NULL)
+
+# Designate which party won the election
 election_winners <- tibble(
   year = c(2008, 2012, 2016, 2020, 2024),
   winning_party = c(
@@ -273,8 +308,13 @@ election_winners <- tibble(
     "REPUBLICAN",
     "DEMOCRAT",
     "REPUBLICAN"
-  )
+  ),
+  Index = c(43, 44, 45, 46, 47)
 )
+
+# Join president table with election winner table
+election_winners <- winning_presidents |>
+  left_join(election_winners, by = "Index")
 
 votes_by_party <- state_election |>
   filter(
@@ -283,7 +323,7 @@ votes_by_party <- state_election |>
   ) |>
   group_by(year, party_simplified) |>
   summarise(
-    total_votes = sum(candidatevotes, na.rm = TRUE), # replace if your vote column has a different name
+    total_votes = sum(candidatevotes, na.rm = TRUE),
     .groups = "drop"
   ) |>
   left_join(election_winners, by = "year") |>
@@ -299,19 +339,22 @@ votes_by_party_plot <- ggplot(
     labels = c("DEMOCRAT" = "Democrat", "REPUBLICAN" = "Republican")
   ) +
   geom_text(
-    aes(label = if_else(is_winner == TRUE, "Winner", "")),
+    aes(label = if_else(is_winner == TRUE, paste(votes_by_party$Name, "\n", votes_by_party$Birth), "")),
     position = position_dodge(width = 0.8),
     vjust = -0.5,
-    size = 3.2,
+    size = 2.2,
     fontface = "bold",
     show.legend = FALSE
   ) +
   scale_y_continuous(
     labels = label_number(scale_cut = cut_short_scale()),
-    expand = expansion(mult = c(0, 0.08))
+    expand = expansion(mult = c(0, 0.1)),
+    breaks = c(30000000, 60000000, 90000000, 120000000),
+    limit = c(0, 120000000)
   ) +
   labs(
     title = "Total U.S. Votes by Party (2008–2024)",
+    subtitle = "Name of election winner is listed per year",
     x = "Election Year",
     y = "Total Votes",
     fill = "Party"
@@ -326,9 +369,9 @@ votes_by_party_plot <- ggplot(
 votes_by_party_plot
 ```
 
-# 2024 Election
+## 2024 Election
 
-## Election Map
+### Election Map
 
 ```{r}
 #| label: Creating party vectors
@@ -404,7 +447,7 @@ girafe(
 )
 ```
 
-## Median Income Map
+### Median Income Map
 
 ```{r}
 #| label: Preparing median income data
@@ -418,7 +461,7 @@ state_median_income_2024_geo <- states_sf |>
 ```
 
 ```{r}
-#| label: Making the 2024 poverty map tooltip
+#| label: Making the 2024 median income tooltip
 state_median_income_2024_geo <- state_median_income_2024_geo |>
   mutate(
   tooltip = sprintf(
@@ -427,7 +470,7 @@ state_median_income_2024_geo <- state_median_income_2024_geo |>
 ```
 
 ```{r}
-#| label: Making the poverty map
+#| label: Making the median income map
 median_income_2024_map <- ggplot() +
   # Make the counties highlight when hovered to plot
   geom_sf_interactive(
@@ -460,7 +503,7 @@ median_income_2024_map <- ggplot() +
 ```
 
 ```{r}
-#| label: Rendering the interactive poverty map
+#| label: Rendering the interactive median income map
 girafe(
   ggobj = median_income_2024_map,
   width_svg = 9, height_svg = 8.5,
@@ -552,15 +595,15 @@ ggplot(tibble(sim_pop = mi_pop_sims), aes(x = sim_pop)) +
 We can be 90% confident that the true population for Michigan in 2024 is between 9.94 million and 10.34 million people. 
 
 
-## Derek's code
-# Importing Data
+# Median Income and Vote Share
+## Importing Data
 
 ```{r}
 census_data <- read.csv("datasets/census_data_county_2009-2024.csv")
 election_data <- read.csv("datasets/countypres_2000-2024.csv")
 ```
 
-# Prepping the Data
+## Prepping the Data
 
 I wanted to see if the linear relationship between median household income and Republican vote share has changed over time. I used 2012, 2016, and 2024 since those are the election years available in both county-level datasets.
 
@@ -586,7 +629,7 @@ election_income <- election_data|>
 #that designation in the election data.
 ```
 
-# Combining Data and Creating Regions
+## Combining Data and Creating Regions
 
 ```{r}
 income_voting <- census_income|>
@@ -607,7 +650,7 @@ income_voting <- census_income|>
 #the same counties over time rather than three different samples.
 ```
 
-# Measuring the Relationship
+## Measuring the Relationship
 
 ```{r}
 income_correlations <- income_voting|>
@@ -620,15 +663,15 @@ income_correlations <- income_voting|>
 
 income_correlations
 
-income_voting|>
-  group_by(year)|>
+income_voting |>
+  group_by(year) |>
   summarise(
     counties=n(),
     correlation=cor(median_income,republican_share)
   )
 ```
 
-# Income and Republican Vote Share Over Time
+## Income and Republican Vote Share Over Time
 
 ```{r}
 income_correlations|>
@@ -649,10 +692,14 @@ income_correlations|>
   theme(legend.position="bottom")
 ```
 
-# Interpretation
+## Interpretation
 
 For this visualization, I separated the counties into the four conventional Census regions (Midwest, Northeast, South, and West). I also restricted the data to the same 2,730 counties across all three election years. This was done so that changes in the correlation weren't attributable to changes in which counties were being analyzed. Counties without usable TOTAL voting records or corresponding income data were excluded. I didn't adjust median household income for inflation because the correlations were calculated independently for each year — applying a uniform inflation adjustment wouldn't change the correlation coefficients.
 
-# Limitations
+## Limitations
 
 What I found particularly interesting was that all four regions experienced a shift in the same direction. In 2012, the relationship between median household income and Republican vote share was relatively weak, with the South actually having a slightly positive correlation. By 2024, every region had a negative correlation, with the West (-0.515) and Northeast (-0.475) showing the strongest relationships. Looking at all 2,730 counties collectively, the correlation went from -0.104 in 2012 to -0.312 in 2024. Higher-income counties tended to have lower Republican vote shares, and this relationship became more pronounced over time. Granted, each county is weighted equally regardless of population, and we're working with the median income of counties, not the income of individual voters. This gives us an idea of how the relationship has evolved, but doesn't necessarily tell us why.
+
+# 
+
+
