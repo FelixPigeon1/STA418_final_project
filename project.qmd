@@ -156,13 +156,19 @@ gg_miss_var(county_census, show_pct = TRUE, facet = year)
 ```
 Median monthly rent, home, and income costs are missing more frequently in most of the years. Median Monthly rent tends to be missing a lot more than the rest in years greater than 2018.  
 Potential impact on 
-
+  
+Formatting candidates names to First Last
 ```{r}
 format_candidate_names <- state_election |>
   mutate(candidate = str_to_title(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1)))))
 
-format_candidate_names$candidate
+head(format_candidate_names$candidate, 5)
 ```
+Find mean president age and standard deviation
+```{r}
+president_bday <- read_csv("datasets/president_birthdays")
+```
+
 
 
 # Data Cleaning and Preparation
@@ -183,7 +189,7 @@ Changing candidate names to format (First Last).
 format_candidate_names <- state_election |>
   mutate(candidate = str_to_title(str_remove_all(str_c((str_split_i(candidate, pattern = ',', 2))," ", (str_split_i(candidate, pattern = ',', 1))), pattern = ', | "')))
 
-format_candidate_names$candidate
+head(format_candidate_names$candidate, 5)
 ```
 
 
