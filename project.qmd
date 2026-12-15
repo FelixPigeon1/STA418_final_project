@@ -55,6 +55,9 @@ west_states <- c("AZ","CO","ID","MT","NV","NM","UT","WY","AK","CA","HI","OR","WA
 
 # Create vector for election years for easy filtering
 election_years <- seq(2008, 2024, by = 4)
+
+# Load presidential timeline data set
+president_timeline <- read_csv("datasets/president_timelines.csv")
 ```
 
 ```{r}
@@ -159,6 +162,19 @@ county_election <- county_election |>
          fips = county_fips) 
 ```
 
+```{r}
+# Convert date values to date objects with lubridate
+# 6 values fail to convert as these presidents are still alive, and therefore do not have a death date value.
+president_timeline <- president_timeline |>
+  mutate(
+    Birth = dmy(Birth),
+    Death = dmy(Death),
+    TermBegin = dmy(TermBegin),
+    TermEnd = dmy(TermEnd)
+  )
+```
+
+
 # Exploratory Data Analysis
 
 ## Census Data
@@ -237,6 +253,25 @@ two_party_election <- state_election |>
 ```{r}
 #| label: Creating bar chart of total votes by year
 
+# Make vector of winning presidents to display on the visualization
+# This data set does not include the winners of 2020 and 2024, Joe Biden and Donald Trump. 
+# We will add these rows in manually instead, data is sourced from wikipedia.
+winning_presidents <- president_timeline |>
+  filter(Index >= 43) |>
+  add_row(Index = 46, 
+          Name = "Joe Biden", 
+          Birth = mdy("November 20, 1942"), 
+          Death = NULL, 
+          TermBegin = mdy("January 20, 2021"), 
+          TermEnd = mdy("January 20, 2025")) |>
+  add_row(Index = 47, 
+          Name = "Donald Trump", 
+          Birth = mdy("June 14, 1946"), 
+          Death = NULL, 
+          TermBegin = mdy("January 20, 2025"), 
+          TermEnd = NULL)
+
+# Designate which party won the election
 election_winners <- tibble(
   year = c(2008, 2012, 2016, 2020, 2024),
   winning_party = c(
@@ -245,8 +280,13 @@ election_winners <- tibble(
     "REPUBLICAN",
     "DEMOCRAT",
     "REPUBLICAN"
-  )
+  ),
+  Index = c(43, 44, 45, 46, 47)
 )
+
+# Join president table with election winner table
+election_winners <- winning_presidents |>
+  left_join(election_winners, by = "Index")
 
 votes_by_party <- state_election |>
   filter(
@@ -271,19 +311,22 @@ votes_by_party_plot <- ggplot(
     labels = c("DEMOCRAT" = "Democrat", "REPUBLICAN" = "Republican")
   ) +
   geom_text(
-    aes(label = if_else(is_winner == TRUE, "Winner", "")),
+    aes(label = if_else(is_winner == TRUE, paste(votes_by_party$Name, "\n", votes_by_party$Birth), "")),
     position = position_dodge(width = 0.8),
     vjust = -0.5,
-    size = 3.2,
+    size = 2.2,
     fontface = "bold",
     show.legend = FALSE
   ) +
   scale_y_continuous(
     labels = label_number(scale_cut = cut_short_scale()),
-    expand = expansion(mult = c(0, 0.08))
+    expand = expansion(mult = c(0, 0.1)),
+    breaks = c(30000000, 60000000, 90000000, 120000000),
+    limit = c(0, 120000000)
   ) +
   labs(
     title = "Total U.S. Votes by Party (2008–2024)",
+    subtitle = "Name of election winner is listed per year",
     x = "Election Year",
     y = "Total Votes",
     fill = "Party"
